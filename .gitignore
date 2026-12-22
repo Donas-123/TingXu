@@ -1,0 +1,9 @@
+sdk/
+out/
+local.pass
+local.p12
+*.apk
+*.idsig
+/TingXu-source.zip
+/测试音频.zip
+/测试音频/
