@@ -85,9 +85,14 @@ public class Player extends Service {
             media = new MediaPlayer();
             media.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);
             media.setAudioAttributes(attrs);
-            media.setDataSource(new File(getFilesDir(),track().getString("file")).getPath());
+            String id=track().getString("file");
+            Sources sources=new Sources(this);
+            String ref=sources.audio(id);
+            if(ref==null)media.setDataSource(sources.legacy(id).getPath());
+            else media.setDataSource(this,android.net.Uri.parse(ref));
             media.setOnPreparedListener(m -> {
                 if(m!=media) return;
+                if(sources.prefs.contains("bad:"+id))sources.prefs.edit().remove("bad:"+id).apply();
                 ready=true;
                 if(!paused) m.start();
             });
@@ -100,7 +105,19 @@ public class Player extends Service {
             media.prepareAsync();
         } catch(Exception e) { failed(); }
     }
-    void failed() { finishList("无法播放 "+TrackName.display(track().optString("name"))+"，请检查音频格式"); }
+    void failed() {
+        String id=track().optString("file");
+        getSharedPreferences("data",0).edit().putBoolean("bad:"+id,true).apply();
+        release();
+        int next=Sequence.nextPlayable(seq.skipped,seq.index+1);
+        String msg="音频无法读取，请在 ≡ 中重新关联或检查格式";
+        if(next>=seq.counts.length){finishList(msg);return;}
+        Toast.makeText(this,"已跳过无法读取的音频",Toast.LENGTH_SHORT).show();
+        Sequence queue=seq;
+        new Handler(Looper.getMainLooper()).post(()->{
+            if(current==this && queue==seq && media==null){seq.jump(next);play();}
+        });
+    }
     void toggle() {
         if(paused && audio.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
         paused=!paused;

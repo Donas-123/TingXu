@@ -9,7 +9,76 @@ class SequenceTest {
         }
         if (!actual.equals(expected) || s.advance()) throw new AssertionError(actual);
     }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        byte[] bytes=new byte[131077];
+        new java.util.Random(42).nextBytes(bytes);
+        byte[] different=bytes.clone();different[65536]++;
+        for(byte[] candidate:new byte[][]{bytes,different,java.util.Arrays.copyOf(bytes,131076),java.util.Arrays.copyOf(bytes,131078),new byte[0]}){
+            java.io.InputStream source=new java.io.ByteArrayInputStream(candidate){
+                public int read(byte[] b,int off,int len){return super.read(b,off,Math.min(13,len));}
+            };
+            if(LegacyCheck.identical(new java.io.ByteArrayInputStream(bytes),source)!=(candidate==bytes))
+                throw new AssertionError("legacy check");
+        }
+        System.out.println("Legacy comparison tests passed");
+        java.util.List<String> folder=new java.util.ArrayList<>(java.util.Arrays.asList("10.wav","2.wav","1.wav","3.a.wav","3.b.wav"));
+        folder.sort(FolderPlan::compare);
+        if(!folder.toString().equals("[1.wav, 2.wav, 3.a.wav, 3.b.wav, 10.wav]"))throw new AssertionError(folder);
+        java.util.Map<String,String> subs=FolderPlan.captions(folder,new java.util.HashSet<>(java.util.Arrays.asList(
+            "1.wav.vtt","1.srt","2.lrc","03_字幕.srt","10.srt","10.vtt","资料.txt")));
+        if(subs.size()!=3 || !"1.wav.vtt".equals(subs.get("1.wav")) || !"2.lrc".equals(subs.get("2.wav"))
+            || !"10.vtt".equals(subs.get("10.wav")))throw new AssertionError(subs);
+        System.out.println("Folder ordering and caption matching passed");
+        String maxName=String.join("",java.util.Collections.nCopies(254,"曲"))+"🎵";
+        if(PlaylistName.valid("  ") || !PlaylistName.valid("曲") || !PlaylistName.valid(maxName)
+            || PlaylistName.valid(maxName+"曲") || PlaylistName.length(maxName)!=255)
+            throw new AssertionError("playlist length");
+        System.out.println("Playlist name boundary tests passed");
+        Subtitles gap=new Subtitles("00:00:01,000 --> 00:00:02,000\nA\n\n00:00:08,000 --> 00:00:09,000\nB");
+        Subtitles lyrics=new Subtitles("[00:01]A\n[00:02]\n[00:08]B");
+        for(Subtitles test:new Subtitles[]{gap,lyrics}){
+            if(!test.at(7999).equals("A") || !test.at(8000).equals("B") ||
+               !test.at(60000).equals("B") || !test.at(4000).equals("A") ||
+               !test.at(0).isEmpty())throw new AssertionError("cue hold");
+        }
+        System.out.println("Subtitle gaps, last cue, seek and restart passed");
+        String vtt="\ufeffWEBVTT\r\nKind: captions\r\n\r\nNOTE test\r\n00:00.000 --> 00:05.000\r\nignore\r\n\r\n"+
+            "STYLE\r\n::cue {color:lime}\r\n\r\ncue-01\r\n00:01.000 --> 00:02.500 align:start position:30%\r\n"+
+            "<v Alice><c.blue>日本語</c>\r\n中文 &amp; &lt;A&gt;\r\n\r\n00:01:02.020 --> 00:01:03.000\r\nEnd";
+        Subtitles web=new Subtitles(Subtitles.read(new java.io.ByteArrayInputStream(vtt.getBytes("UTF-8"))));
+        if(!web.at(0).isEmpty() || !web.at(1000).equals("日本語\n中文 & <A>") ||
+           !web.at(2500).equals(web.at(1000)) || !web.at(62019).equals(web.at(1000)) || !web.at(62020).equals("End") ||
+           Subtitles.preference("x.VTT","x.mp3")<=Subtitles.preference("x.srt","x.mp3") ||
+           Subtitles.preference("2.vtt","2.a.wav")>=Subtitles.preference("2.a.srt","2.a.wav"))
+            throw new AssertionError("WebVTT");
+        System.out.println("WebVTT parsing and priority passed");
+        Subtitles s=new Subtitles("1\n00:00:01,000 --> 00:00:02,400\n日本語\n中文\n\n2\n00:00:02,000 --> 00:00:03,000\n末尾");
+        if(!s.at(999).isEmpty() || !s.at(1000).equals("日本語\n中文") ||
+           !s.at(2200).equals("日本語\n中文\n末尾") || !s.at(2400).equals("末尾") ||
+           !s.at(3000).equals("末尾") || !s.at(1100).equals("日本語\n中文"))throw new AssertionError();
+        if(!new Subtitles("[00:01.23][00:03.45]A\n[00:02]B").at(3450).equals("A"))throw new AssertionError();
+        if(!new Subtitles("WEBVTT\n\n00:01.200 --> 00:02.000\n<b>A</b>").at(1500).equals("A"))throw new AssertionError();
+        java.util.List<String> tracks=java.util.Arrays.asList("2.x.wav","3.y.wav","3.z.wav");
+        if(Subtitles.match("02_字幕.srt",tracks)!=0 || Subtitles.match("03_字幕.srt",tracks)>=0 ||
+           Subtitles.match("3.z.srt",tracks)!=2)throw new AssertionError();
+        java.util.List<String> same=java.util.Arrays.asList("01.a.mp3","01.a.wav","01.b.wav","无编号.flac");
+        if(Subtitles.match("01.a.WAV.vtt",same)!=1 || Subtitles.match("无编号.flac.vtt",same)!=3 ||
+           Subtitles.match("01.a.vtt",same)!=-2 || Subtitles.preference("01.a.wav.vtt","01.a.wav")<=Subtitles.preference("01.a.vtt","01.a.wav"))
+            throw new AssertionError("double extension");
+        String wav="01.第一课　早上好-wav-示范录音.wav";
+        java.util.Set<String> dir=new java.util.HashSet<>(java.util.Arrays.asList(wav,"01.其他.wav.vtt",wav+".VTT",wav+".vtt"));
+        if(!(wav+".vtt").equals(Subtitles.sidecar(wav,dir)))throw new AssertionError();
+        dir.remove(wav+".vtt");
+        if(!(wav+".VTT").equals(Subtitles.sidecar(wav,dir)))throw new AssertionError();
+        dir.remove(wav+".VTT");
+        if(Subtitles.sidecar(wav,dir)!=null)throw new AssertionError();
+        System.out.println("Same-directory VTT tests passed");
+        for(String path:args){
+            Subtitles real=new Subtitles(Subtitles.read(new java.io.FileInputStream(path)));
+            if(real.lines.isEmpty())throw new AssertionError();
+            System.out.println("Subtitle timing boundaries: "+real.lines.size());
+        }
+        System.out.println("Subtitle tests passed");
         for(String[] pair:new String[][]{{"第一课.mp3","第一课"},{"A.02.WAV","A.02"},
             {"音乐","音乐"},{".hidden",".hidden"},{"A.","A."}})
             if(!TrackName.display(pair[0]).equals(pair[1])) throw new AssertionError(pair[0]);

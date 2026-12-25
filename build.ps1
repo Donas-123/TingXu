@@ -7,7 +7,7 @@ $a='sdk/android-35/android.jar'
 $s='app/src/main'
 $o='out/'+[guid]::NewGuid().ToString('N')
 New-Item -ItemType Directory "$o/classes","$o/test" | Out-Null
-& "$j/javac.exe" -encoding UTF-8 -d "$o/test" "$s/java/local/loop/Sequence.java" "$s/java/local/loop/Order.java" "$s/java/local/loop/PlaybackTime.java" "$s/java/local/loop/TrackName.java" tests/SequenceTest.java
+& "$j/javac.exe" -encoding UTF-8 -d "$o/test" "$s/java/local/loop/Sequence.java" "$s/java/local/loop/Order.java" "$s/java/local/loop/PlaybackTime.java" "$s/java/local/loop/TrackName.java" "$s/java/local/loop/Subtitles.java" "$s/java/local/loop/LegacyCheck.java" "$s/java/local/loop/FolderPlan.java" "$s/java/local/loop/PlaylistName.java" tests/SequenceTest.java
 & "$j/java.exe" -cp "$o/test" local.loop.SequenceTest
 & "$b/aapt2.exe" compile --dir "$s/res" -o "$o/res.zip"
 & "$b/aapt2.exe" link -I $a --manifest "$s/AndroidManifest.xml" -o "$o/base.apk" "$o/res.zip"

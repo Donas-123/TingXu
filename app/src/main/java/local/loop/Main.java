@@ -7,6 +7,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.*;
 import android.provider.OpenableColumns;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -21,10 +23,12 @@ public class Main extends Activity {
     int index, scroll;
     final Set<Integer> selected=new TreeSet<>();
     SharedPreferences prefs;
+    Sources sources;
     ScrollView body;
     LinearLayout page;
     public void onCreate(Bundle b) {
         super.onCreate(b);
+        sources=new Sources(this);
         prefs=getSharedPreferences("data",0);
         getWindow().setStatusBarColor(ink);
         getWindow().setNavigationBarColor(ink);
@@ -35,6 +39,7 @@ public class Main extends Activity {
         try { lists=new JSONArray(prefs.getString("lists","[]")); }
         catch(Exception e){ throw new IllegalStateException(e); }
         index=prefs.getInt("index",0);
+        if(lists.length()>0)favIndex();
     }
     void save(){
         prefs.edit().putString("lists",lists.toString()).putInt("index",index).apply();
@@ -63,7 +68,7 @@ public class Main extends Activity {
         put(obj,"name",name);
         put(obj,"items",new JSONArray());
         lists.put(obj);
-        index=lists.length()-1;
+        index=lists.length()-1;favIndex();
         body=null;
         save();
     }
@@ -120,7 +125,7 @@ public class Main extends Activity {
             highlighted=next;
         }
         nowPlaying.setText(Player.status);
-        pauseButton.setText(p.paused?"▶  继续":"暂停");
+        pauseButton.setText(p.paused?"继续":"暂停");
         if(!p.ready)timeline.reset();
     }
     void draw(){
@@ -148,26 +153,30 @@ public class Main extends Activity {
             });
         } else {
         label(top,"听序",26,ink,true).setTypeface(null,1);
-        button(top,"＋ 新建歌单",pale,ink,false,()->edit(()->input("新建歌单","",false,this::create)));
+        button(top,"♥ 收藏",pale,rose,false,()->edit(this::openFavorites));
+        button(top,"导入文件夹",rose,white,false,()->edit(()->folderPicker(WHOLE_FOLDER)));
+        button(top,"新建",pale,ink,false,()->edit(()->input("新建歌单","",false,this::create)));
         LinearLayout chooser=box(false);
         page.addView(chooser);
-        button(chooser,list().optString("name")+"  ▾",rose,white,true,()->edit(this::choose));
-        button(chooser,"管理",white,ink,false,()->edit(this::manage));
+        TextView chooserTitle=button(chooser,list().optString("name")+"  ▾",rose,white,true,()->edit(this::choose));
+        chooserTitle.setMaxLines(2);
+        chooserTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        if(!inFavorites())button(chooser,"管理",white,ink,false,()->edit(this::manage));
         long total=0;
         for(int i=0;i<a.length();i++) if(!a.optJSONObject(i).optBoolean("skip",false))
             total+=a.optJSONObject(i).optInt("count");
         LinearLayout info=box(false);
         page.addView(info);
         label(info,a.length()+" 首  ·  顺播 "+total+" 遍",14,rose,true);
-        button(info,busy?"导入中…":"＋ 导入音频",pale,rose,false,()->edit(this::pick));
+        if(!inFavorites())button(info,busy?"导入中…":"＋ 音频 / 字幕",pale,rose,false,()->edit(this::pick));
         }
         body=new ScrollView(this);
         page.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout rows=box(true);
         body.addView(rows);
-        if(!multi && a.length()>1) body.setOnDragListener(new SortListener(rows));
+        if(!busy && !multi && a.length()>1) body.setOnDragListener(new SortListener(rows));
         if(a.length()==0) {
-            TextView t=label(rows,"还没有音频\n\n点击「导入音频」选择本地文件\n支持一次选择多个文件",16,rose,false);
+            TextView t=label(rows,inFavorites()?"点击音频旁的 ♡ 加入收藏":"还没有音频\n\n点击「音频 / 字幕」选择本地文件\n支持一次选择多个文件",16,rose,false);
             t.setGravity(Gravity.CENTER); t.setPadding(0,dp(55),0,0); t.setWidth(getResources().getDisplayMetrics().widthPixels);
         }
         int markerWidth=dp(36);
@@ -194,6 +203,7 @@ public class Main extends Activity {
                 (int)Math.ceil(marker.getPaint().measureText(String.format(Locale.ROOT,"%02d",a.length())))+dp(8));
             marker.setLayoutParams(new LinearLayout.LayoutParams(markerWidth,-2));
             TextView title=label(row,TrackName.display(song.optString("name")),16,active?rose:ink,true);
+            if(prefs.getBoolean("bad:"+song.optString("file"),false))title.setText("⚠ "+title.getText());
             title.setSingleLine();
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             if(song.optBoolean("skip",false)){
@@ -205,6 +215,12 @@ public class Main extends Activity {
             }
             if(multi) label(row,song.optInt("count")+" 遍",15,rose,false);
             else {
+                boolean liked=favoritePosition(song)>=0;
+                TextView heart=label(row,liked?"♥":"♡",22,rose,false);
+                heart.setGravity(Gravity.CENTER);
+                heart.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(48)));
+                heart.setContentDescription(liked?"取消收藏":"收藏");
+                heart.setOnClickListener(v->toggleFavorite(song,heart));
                 TextView countButton=button(row,song.optInt("count")+" 遍",active?rose:pale,active?white:rose,false,
                     ()->edit(()->counts(Collections.singleton(n))));
                 rowUpdates.add(()->{
@@ -242,9 +258,9 @@ public class Main extends Activity {
             page.addView(bar);
             button(bar,"修改次数",rose,white,true,()->counts(new TreeSet<>(selected)));
             button(bar,"删除 ("+selected.size()+")",0xffffe5df,0xffa22b21,true,()->
-                confirm("删除选中的 "+selected.size()+" 首音频副本？",()->{
+                confirm("从当前歌单移除选中的 "+selected.size()+" 首音频？",()->{
                     for(int i=a.length()-1;i>=0;i--) if(selected.contains(i)){
-                        removeFile(a.optJSONObject(i));a.remove(i);
+                        removeFile((JSONObject)a.remove(i));
                     }
                     selected.clear();save();
                 }));
@@ -266,7 +282,17 @@ public class Main extends Activity {
         }
         LinearLayout controls=box(false);panel.addView(controls,new LinearLayout.LayoutParams(-1,-2));
         Player player=Player.current;
-        pauseButton=button(controls,player==null?"▶  播放歌单":player.paused?"▶  继续":"暂停",0xffffacd2,ink,true,()->{
+        if(player!=null){
+            TextView subtitle=button(controls,"字幕",pale,rose,true,()->{
+                toast("轻点字幕可隐藏或显示进度条和按钮");
+                startActivity(new Intent(this,SubtitlePage.class));
+            });
+            ((LinearLayout.LayoutParams)subtitle.getLayoutParams()).weight=1.35f;
+            subtitle.setTextSize(19);
+            subtitle.setTypeface(null,1);
+            subtitle.setMinHeight(dp(56));
+        }
+        pauseButton=button(controls,player==null?"▶  播放歌单":player.paused?"继续":"暂停",0xffffacd2,ink,true,()->{
             if(player!=null) player.toggle();
             else if(busy || a.length()==0) toast(busy?"请等待导入完成":"请先导入音频");
             else {
@@ -277,7 +303,11 @@ public class Main extends Activity {
                 else playFrom(first);
             }
         });
-        if(player!=null) button(controls,"■  停止",rose,white,true,()->player.finishList("已停止"));
+        if(player!=null){
+            pauseButton.setMinHeight(dp(56));
+            TextView stop=button(controls,"停止",rose,white,true,()->player.finishList("已停止"));
+            stop.setMinHeight(dp(56));
+        }
         setContentView(page);
     }
     void playFrom(int track){
@@ -522,15 +552,35 @@ public class Main extends Activity {
         field.setHighlightColor(0xffffcfe3);
         field.setHint(number?"输入 1 到 9999 的整数":"输入歌单名称");
         d.content.addView(field);
-        field.setSingleLine();
-        if(number) field.setInputType(2);
+        if(number){
+            field.setSingleLine();
+            field.setInputType(2);
+        }else{
+            field.setMaxLines(5);
+            field.setHorizontallyScrolling(false);
+            field.setFilters(new android.text.InputFilter[]{(src,start,end,dest,dstart,dend)->{
+                String part=src.subSequence(start,end).toString();
+                return part.contains("\n") || part.contains("\r") ? part.replace('\n',' ').replace('\r',' ') : null;
+            }});
+            TextView counter=label(d.content,"",13,muted,false);
+            counter.setGravity(Gravity.END);
+            field.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){}
+                public void afterTextChanged(android.text.Editable s){
+                    int size=PlaylistName.length(s.toString());
+                    counter.setText(size+" / "+PlaylistName.MAX);
+                    counter.setTextColor(size>PlaylistName.MAX?danger:muted);
+                }
+            });
+        }
         field.setText(initial);field.selectAll();
         TextView error=label(d.content,"",13,danger,false);
         error.setVisibility(View.GONE);
         Runnable submit=()->{
             String value=field.getText().toString().trim();
-            if(number?!value.matches("[1-9][0-9]{0,3}"):value.length()<1||value.length()>30){
-                error.setText(number?"请输入 1 到 9999 的整数":"请输入 1 到 30 个字符");
+            if(number?!value.matches("[1-9][0-9]{0,3}"):!PlaylistName.valid(value)){
+                error.setText(number?"请输入 1 到 9999 的整数":"请输入 1 到 "+PlaylistName.MAX+" 个字符");
                 error.setVisibility(View.VISIBLE);return;
             }
             accept.apply(value);d.dismiss();
@@ -563,14 +613,128 @@ public class Main extends Activity {
         d.actions("删除",true,()->{d.dismiss();ok.run();});
         d.show();
     }
-    void removeFile(JSONObject o){new File(getFilesDir(),o.optString("file")).delete();}
+    int favIndex(){
+        for(int i=0;i<lists.length();i++)if(lists.optJSONObject(i).optBoolean("favorites",false))return i;
+        JSONObject f=new JSONObject();
+        put(f,"name","我的收藏");put(f,"favorites",true);put(f,"items",new JSONArray());
+        lists.put(f);
+        return lists.length()-1;
+    }
+    boolean inFavorites(){return list().optBoolean("favorites",false);}
+    JSONArray favorites(){return lists.optJSONObject(favIndex()).optJSONArray("items");}
+    int favoritePosition(JSONObject song){
+        JSONArray f=favorites();
+        for(int i=0;i<f.length();i++)if(f.optJSONObject(i).optString("file").equals(song.optString("file")))return i;
+        return -1;
+    }
+    void toggleFavorite(JSONObject song,TextView heart){
+        if(busy){toast("请等待导入完成");return;}
+        if(inFavorites() && Player.current!=null){toast("请先停止收藏歌单播放再移除");return;}
+        int pos=favoritePosition(song);
+        if(pos<0){
+            JSONObject copy=new JSONObject();
+            for(String key:new String[]{"name","file","count","skip"})put(copy,key,song.opt(key));
+            favorites().put(copy);
+        }else{
+            favorites().remove(pos);
+            removeFile(song);
+        }
+        if(inFavorites()){save();return;}
+        prefs.edit().putString("lists",lists.toString()).apply();
+        heart.setText(pos<0?"♥":"♡");
+        heart.setContentDescription(pos<0?"取消收藏":"收藏");
+    }
+    void removeFile(JSONObject o){
+        String id=o.optString("file");
+        for(int i=0;i<lists.length();i++){
+            JSONArray a=lists.optJSONObject(i).optJSONArray("items");
+            for(int j=0;j<a.length();j++)
+                if(id.equals(a.optJSONObject(j).optString("file")))return;
+        }
+        sources.forget(id);
+    }
+    void openFavorites(){
+        index=favIndex();body=null;save();
+    }
+    void pickSub(JSONObject song){
+        prefs.edit().putString("subtitleTarget",song.optString("file")).apply();
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*"),6);
+    }
+    String displayName(Uri u){
+        try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null && c.moveToFirst() && c.getString(0)!=null)return c.getString(0);
+        }catch(Exception ignored){}
+        return u.getLastPathSegment()==null?"音频":u.getLastPathSegment();
+    }
+    void migrateMenu(){
+        Sheet sheet=new Sheet("旧副本转为直读");
+        sheet.note("请选择原音频所在文件夹。将检查所有歌单，逐字节核对同名音频，保存读取授权和关联后清理一致的应用副本。未匹配的副本会保留。大文件核对需要一些时间。");
+        sheet.actions("选择目录",false,()->{
+            sheet.dismiss();
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),8);
+        });
+        sheet.show();
+    }
+    void reconnect(JSONObject song){
+        prefs.edit().putString("relinkTarget",song.optString("file")).apply();
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),9);
+    }
+    void migrate(Uri source,boolean single){
+        Map<String,String> entries=new LinkedHashMap<>();
+        String target=prefs.getString("relinkTarget","");
+        for(int i=0;i<lists.length();i++){
+            JSONArray tracks=lists.optJSONObject(i).optJSONArray("items");
+            for(int k=0;k<tracks.length();k++){
+                JSONObject t=tracks.optJSONObject(k);
+                String id=t.optString("file");
+                if(single?target.equals(id):sources.legacy(id).exists() || sources.legacy(id+".sub").exists())
+                    entries.put(id,t.optString("name"));
+            }
+        }
+        busy=true;
+        if(visible==this)draw();
+        new Thread(()->{
+            int done=0;
+            try{
+                if(!sources.persist(source))throw new IOException();
+                Folder dir=single?null:new Folder(source);
+                for(String id:entries.keySet()){
+                    String name=entries.get(id);
+                    Uri u=single?source:dir.byName.get(name);
+                    if(u==null)continue;
+                    try{
+                        if(single || sources.legacy(id).exists()){
+                            if(!sources.linkAudio(id,u))continue;
+                            done++;
+                        }
+                        if(!single && !prefs.contains("sub:"+id)){
+                            Uri sub=dir.sidecar(u,name);
+                            if(sub!=null)sources.linkSubtitle(id,sub,true);
+                        }
+                    }catch(Exception ignored){}
+                }
+            }catch(Exception ignored){}
+            String msg=single?(done>0?"已关联原文件":"关联失败，请确认文件内容一致且可长期读取"):
+                "已转为直读 "+done+" 首，未核对成功的副本已保留";
+            runOnUiThread(()->{
+                busy=false;
+                if(visible!=null){visible.load();visible.draw();}
+                toast(msg);
+            });
+        }).start();
+    }
     void manage(){
         Sheet d=new Sheet("管理歌单");
         d.note(list().optString("name")+" · "+items().length()+" 首");
+        d.item("旧副本转为直读","释放空间",false,false,this::migrateMenu);
         d.item("重命名","",false,false,()->input("重命名歌单",list().optString("name"),false,s->{put(list(),"name",s);save();}));
-        d.item("删除歌单","",false,true,()->confirm("删除「"+list().optString("name")+"」和其中的所有音频副本？",()->{
-                for(int i=0;i<items().length();i++) removeFile(items().optJSONObject(i));
+        d.item("删除歌单","",false,true,()->confirm("删除「"+list().optString("name")+"」？收藏中的音频将保留。",()->{
+                JSONArray removed=items();
                 lists.remove(index);index=0;body=null;
+                for(int i=0;i<removed.length();i++)removeFile(removed.optJSONObject(i));
                 if(lists.length()==0) create("我的歌单");else save();
         }));
         d.show();
@@ -581,6 +745,11 @@ public class Main extends Activity {
         Sheet d=new Sheet("音频选项");
         d.note(TrackName.display(obj.optString("name")));
         d.item("播放次数",obj.optInt("count")+" 遍",false,false,()->counts(Collections.singleton(n)));
+        String id=obj.optString("file");
+        boolean has=sources.hasSub(id);
+        d.item("重新关联原音频",sources.audio(id)==null?"旧副本":"直读",false,false,()->reconnect(obj));
+        d.item(has?"更换字幕":"关联字幕","VTT / SRT / LRC",false,false,()->pickSub(obj));
+        if(has)d.item("移除字幕","",false,true,()->confirm("移除此音频的字幕？收藏中也会同步移除。",()->{sources.removeSub(id);draw();}));
         boolean skip=obj.optBoolean("skip",false);
         d.item("顺序播放时跳过",skip?"已开启":"已关闭",skip,false,()->{
             put(obj,"skip",!skip);
@@ -597,42 +766,273 @@ public class Main extends Activity {
         try {a.put(n,a.get(dest));a.put(dest,obj);} catch(JSONException e){return;}
         save();
     }
+    static final int WHOLE_FOLDER=10;
+    void importDirectory(Uri tree){
+        busy=true;
+        if(visible==this)draw();
+        int existing=-1;
+        for(int i=0;i<lists.length();i++)
+            if(tree.toString().equals(lists.optJSONObject(i).optString("directory")))existing=i;
+        final int dest=existing;
+        final Map<String,String> known=new HashMap<>();
+        if(dest>=0){
+            JSONArray old=lists.optJSONObject(dest).optJSONArray("items");
+            for(int i=0;i<old.length();i++){
+                String id=old.optJSONObject(i).optString("file");
+                known.put(sources.audio(id),id);
+            }
+        }
+        final String snapshot=lists.toString();
+        new Thread(()->{
+            try{
+                Folder dir=new Folder(tree);
+                Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+                String title=displayName(root);
+                if(title.trim().isEmpty())title="本地歌单";
+                List<String> names=new ArrayList<>(dir.audio.values());
+                names.sort(FolderPlan::compare);
+                Map<String,String> captions=FolderPlan.captions(names,dir.byName.keySet());
+                List<JSONObject> added=new ArrayList<>();
+                SharedPreferences.Editor refs=prefs.edit();
+                int linked=0,failed=0,seen=0;
+                for(String name:names){
+                    Uri audio=dir.byName.get(name);
+                    String id=known.get(audio.toString());
+                    if(id==null){
+                        try(InputStream in=getContentResolver().openInputStream(audio)){
+                            if(in==null || in.read()<0){failed++;continue;}
+                        }catch(Exception unreadable){failed++;continue;}
+                        id=UUID.randomUUID().toString();
+                        JSONObject item=new JSONObject();
+                        put(item,"file",id);put(item,"name",name);put(item,"count",1);
+                        added.add(item);
+                        refs.putString("audio:"+id,audio.toString());
+                        known.put(audio.toString(),id);
+                    }else seen++;
+                    String caption=captions.get(name);
+                    if(caption==null || sources.hasSub(id))continue;
+                    Uri sub=dir.byName.get(caption);
+                    try{
+                        if(new Subtitles(Subtitles.read(getContentResolver().openInputStream(sub))).lines.isEmpty()){
+                            failed++;continue;
+                        }
+                        refs.putString("sub:"+id,sub.toString());linked++;
+                    }catch(Exception invalid){failed++;}
+                }
+                if(added.isEmpty() && dest<0){
+                    finishDirectory(names.isEmpty()?"此目录没有音频，请选择音频所在目录":"没有可读取的音频，未创建歌单");
+                    return;
+                }
+                JSONArray updated=new JSONArray(snapshot);
+                int pos=dest;
+                if(dest<0){
+                    JSONObject entry=new JSONObject();
+                    put(entry,"name",title);put(entry,"directory",tree.toString());put(entry,"items",new JSONArray());
+                    pos=updated.length();updated.put(entry);
+                }
+                JSONArray songs=updated.getJSONObject(pos).getJSONArray("items");
+                for(JSONObject song:added)songs.put(song);
+                if(!refs.putString("lastFolder",tree.toString()).putString("lists",updated.toString())
+                    .putInt("index",pos).commit())throw new IOException();
+                finishDirectory("新增 "+added.size()+" 首 · 关联字幕 "+linked+" 份"+
+                    (seen>0?" · 已有 "+seen+" 首":"")+(failed>0?" · 读取失败 "+failed+" 项":""));
+            }catch(Exception e){finishDirectory("文件夹导入失败，请检查读取权限和剩余空间");}
+        }).start();
+    }
+    void finishDirectory(String message){
+        runOnUiThread(()->{
+            busy=false;Player.status="";
+            if(visible!=null){
+                visible.load();visible.body=null;visible.selected.clear();visible.draw();
+            }
+            toast(message);
+        });
+    }
+    static final int FOLDER=7;
+    void folderPicker(){folderPicker(FOLDER);}
+    void folderPicker(int request){
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),request);
+    }
     void pick(){
+        Sheet menu=new Sheet("导入音频");
+        menu.note("直接读取原文件，不复制音频和字幕。请保留原文件和读取权限。");
+        menu.item("导入文件夹","自动建歌单",false,false,()->folderPicker(WHOLE_FOLDER));
+        menu.item("旧副本转为直读","释放空间",false,false,this::migrateMenu);
+        menu.item("从文件夹选音频","自动配字幕",false,false,this::folderPicker);
+        String remembered=prefs.getString("lastFolder","");
+        if(!remembered.isEmpty())menu.item("上次的文件夹","自动配字幕",false,false,()->openFolder(Uri.parse(remembered)));
+        menu.item("直接选文件","音频 / 字幕",false,false,this::pickFiles);
+        menu.show();
+    }
+    class Folder {
+        final Uri tree;
+        final Map<String,Uri> byName=new HashMap<>();
+        final Map<String,String> audio=new HashMap<>();
+        Folder(Uri tree){
+            this.tree=tree;
+            Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+            String[] cols={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE};
+            try(Cursor c=getContentResolver().query(children,cols,null,null,null)){
+                if(c==null)throw new IllegalStateException();
+                while(c.moveToNext()){
+                    String id=c.getString(0),name=c.getString(1),type=c.getString(2);
+                    if(name==null || Document.MIME_TYPE_DIR.equals(type))continue;
+                    byName.put(name,DocumentsContract.buildDocumentUriUsingTree(tree,id));
+                    if(!Subtitles.supported(name) && isAudio(name,type))audio.put(id,name);
+                }
+            }
+        }
+        Uri sidecar(Uri file,String name){
+            if(!tree.getAuthority().equals(file.getAuthority()) || !DocumentsContract.isDocumentUri(Main.this,file)
+                || !name.equals(audio.get(DocumentsContract.getDocumentId(file))))return null;
+            String match=Subtitles.sidecar(name,byName.keySet());
+            return match==null?null:byName.get(match);
+        }
+    }
+    void openFolder(Uri tree){
+        new Thread(()->{
+            try{
+                Folder dir=new Folder(tree);
+                runOnUiThread(()->{
+                    if(visible!=this || busy || Player.current!=null)return;
+                    prefs.edit().putString("lastFolder",tree.toString()).apply();
+                    if(dir.audio.isEmpty()){toast("此目录没有音频，请选择音频所在的子文件夹");return;}
+                    Sheet sheet=new Sheet("选择音频");
+                    sheet.note("只保存文件引用，自动关联同名 VTT。");
+                    ArrayList<String> names=new ArrayList<>(dir.audio.values());
+                    Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
+                    List<CheckBox> checks=new ArrayList<>();
+                    button(sheet.content,"全选 / 全不选",pale,rose,false,()->{
+                        boolean all=true;
+                        for(CheckBox b:checks)if(!b.isChecked())all=false;
+                        for(CheckBox b:checks)b.setChecked(!all);
+                    });
+                    for(String name:names){
+                        CheckBox b=new CheckBox(this);
+                        b.setText(name+(Subtitles.sidecar(name,dir.byName.keySet())!=null?"  ·  VTT":""));
+                        b.setTextColor(ink);b.setMinHeight(dp(48));
+                        b.setButtonTintList(android.content.res.ColorStateList.valueOf(rose));
+                        checks.add(b);sheet.content.addView(b);
+                    }
+                    sheet.actions("导入",false,()->{
+                        List<Uri> uris=new ArrayList<>();
+                        for(int n=0;n<names.size();n++)if(checks.get(n).isChecked())uris.add(dir.byName.get(names.get(n)));
+                        if(uris.isEmpty()){toast("请选择音频");return;}
+                        sheet.dismiss();
+                        importFiles(5,uris,dir);
+                    });
+                    sheet.show();
+                });
+            }catch(Exception e){runOnUiThread(()->toast("无法读取，请重新选择并授权文件夹"));}
+        }).start();
+    }
+    boolean isAudio(String name,String mime){
+        return (mime!=null && mime.startsWith("audio/")) ||
+            name.toLowerCase(Locale.ROOT).matches(".*\\.(mp3|wav|ogg|m4a|aac|flac|opus|amr|wma|ape|aiff|mka|mid|webm)$");
+    }
+    Uri nearby(Uri audio,String name,List<Folder> dirs){
+        for(Folder dir:dirs){
+            Uri sub=dir.sidecar(audio,name);
+            if(sub!=null)return sub;
+        }
+        return null;
+    }
+    void pickFiles(){
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("audio/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),5);
+            .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),5);
     }
     protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(code!=5||result!=RESULT_OK||data==null)return;
+        if((code==8 || code==9) && result==RESULT_OK && data!=null && data.getData()!=null){
+            migrate(data.getData(),code==9);return;
+        }
+        if((code==FOLDER || code==WHOLE_FOLDER) && result==RESULT_OK && data!=null && data.getData()!=null){
+            Uri tree=data.getData();
+            if(!sources.persist(tree)){toast("无法保留读取权限，请使用本地文件夹");return;}
+            if(code==WHOLE_FOLDER)importDirectory(tree);else openFolder(tree);
+            return;
+        }
+        if((code!=5 && code!=6)||result!=RESULT_OK||data==null)return;
         List<Uri> uris=new ArrayList<>();
         ClipData clip=data.getClipData();
         if(clip!=null) for(int i=0;i<clip.getItemCount();i++) uris.add(clip.getItemAt(i).getUri());
         else if(data.getData()!=null) uris.add(data.getData());
+        importFiles(code,uris,null);
+    }
+    void importFiles(int code,List<Uri> uris,Folder selectedFolder){
+        final String target=code==6?prefs.getString("subtitleTarget",""):"";
         busy=true;
         if(visible==this)draw();
+        List<JSONObject> tracks=new ArrayList<>();
+        for(int i=0;i<items().length();i++)tracks.add(items().optJSONObject(i));
         new Thread(()->{
-            List<JSONObject> added=new ArrayList<>();
-            for(Uri u:uris){
-                File file=new File(getFilesDir(),UUID.randomUUID().toString());
-                try {
-                    String name="音频";
-                    try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
-                        if(c!=null && c.moveToFirst()) name=c.getString(0);
-                    }
-                    try(InputStream in=getContentResolver().openInputStream(u);OutputStream out=new FileOutputStream(file)){
-                        byte[] buf=new byte[65536];int len;
-                        while((len=in.read(buf))!=-1)out.write(buf,0,len);
-                    }
-                    if(file.length()==0)throw new IOException();
-                    JSONObject o=new JSONObject();
-                    put(o,"name",name);put(o,"file",file.getName());put(o,"count",1);added.add(o);
-                }catch(Exception e){file.delete();}
+            List<Folder> dirs=new ArrayList<>();
+            if(selectedFolder!=null)dirs.add(selectedFolder);
+            else if(code==5){
+                for(UriPermission perm:getContentResolver().getPersistedUriPermissions()){
+                    if(!perm.isReadPermission() || !DocumentsContract.isTreeUri(perm.getUri()))continue;
+                    boolean relevant=false;
+                    for(Uri u:uris)if(perm.getUri().getAuthority().equals(u.getAuthority()))relevant=true;
+                    if(relevant)try{dirs.add(new Folder(perm.getUri()));}catch(Exception ignored){}
+                }
             }
+            Map<String,Uri> automatic=new HashMap<>();
+            List<JSONObject> added=new ArrayList<>();
+            Map<Uri,String> subs=new LinkedHashMap<>();
+            for(Uri u:uris){
+                String name=displayName(u);
+                if(code==6 || Subtitles.supported(name)){subs.put(u,name);continue;}
+                String id=UUID.randomUUID().toString();
+                try{
+                    String mime=getContentResolver().getType(u);
+                    if(!isAudio(name,mime))continue;
+                    if(!sources.linkAudio(id,u))continue;
+                    JSONObject o=new JSONObject();
+                    put(o,"name",name);put(o,"file",id);put(o,"count",1);
+                    added.add(o);tracks.add(o);
+                    try{
+                        Uri sub=nearby(u,name,dirs);
+                        if(sub!=null)automatic.put(id,sub);
+                    }catch(Exception ignored){}
+                }catch(Exception e){continue;}
+            }
+            List<String> names=new ArrayList<>();
+            for(JSONObject song:tracks)names.add(song.optString("name"));
+            Map<String,List<Uri>> matches=new HashMap<>();
+            for(Uri u:subs.keySet()){
+                int n=Subtitles.match(subs.get(u),names);
+                String id=code==6?target:n<0?"":tracks.get(n).optString("file");
+                if(!id.isEmpty() && (sources.audio(id)!=null || sources.legacy(id).isFile()))
+                    matches.computeIfAbsent(id,k->new ArrayList<>()).add(u);
+            }
+            int linked=0,unused=0;
+            for(String id:matches.keySet()){
+                List<Uri> candidates=matches.get(id);
+                String audio="";
+                for(JSONObject t:tracks)if(id.equals(t.optString("file"))){audio=t.optString("name");break;}
+                int best=-1;
+                Uri choice=null;
+                for(Uri u:candidates){
+                    int score=Subtitles.preference(subs.get(u),audio);
+                    if(score>best){best=score;choice=u;}
+                    else if(score==best)choice=null;
+                }
+                if(choice==null)continue;
+                try{sources.linkSubtitle(id,choice,false);linked++;unused+=candidates.size()-1;}catch(Exception ignored){}
+            }
+            int failures=uris.size()-added.size()-linked-unused;
+            for(Map.Entry<String,Uri> e:automatic.entrySet()){
+                if(sources.hasSub(e.getKey()))continue;
+                try{sources.linkSubtitle(e.getKey(),e.getValue(),false);linked++;}catch(Exception err){failures++;}
+            }
+            String message="音频 "+added.size()+" 首 · 字幕 "+linked+" 份"+
+                (unused>0?" · 其他版本跳过 "+unused+" 份":"")+(failures>0?" · 未导入 "+failures+" 项，请检查格式和长期读取权限":"");
             runOnUiThread(()->{
                 for(JSONObject o:added)items().put(o);
                 busy=false;save();
                 if(visible!=null&&visible!=this){visible.load();visible.draw();}
-                toast("已导入 "+added.size()+" 首，失败 "+(uris.size()-added.size())+" 首");
+                toast(message);
             });
         }).start();
     }
