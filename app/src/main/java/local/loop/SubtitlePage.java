@@ -12,9 +12,7 @@ public class SubtitlePage extends Activity {
     final Handler timer=new Handler(Looper.getMainLooper());
     TextView words;
     ScrollView scroll;
-    String file="",last=null;
-    Subtitles cues;
-    boolean loading;
+    String last=null;
     FrameLayout controls;
     TextView rotate,elapsed,total;
     SeekBar bar;
@@ -56,7 +54,7 @@ public class SubtitlePage extends Activity {
                 String time=PlaybackTime.format(ms);
                 if(!time.contentEquals(elapsed.getText()))elapsed.setText(time);
                 if(user){
-                    if(cues!=null)show(cues.at(ms));
+                    if(Player.current!=null)show(Player.current.captionAt(ms,true));
                     if(!dragging)seek(ms);
                 }
             }
@@ -174,20 +172,7 @@ public class SubtitlePage extends Activity {
     void tick(){
         Player p=Player.current;
         if(p==null){finish();return;}
-        String id=p.track().optString("file");
-        if(!id.equals(file)){
-            file=id; cues=null;loading=true;
-            new Thread(()->{
-                Subtitles parsed=null;
-                try{parsed=new Subtitles(Subtitles.read(new Sources(this).subtitle(id)));}catch(Exception ignored){}
-                final Subtitles result=parsed;
-                runOnUiThread(()->{if(id.equals(file)){loading=false;cues=result;}});
-            }).start();
-        }
-        int ms=position(p);
-        if(!p.ready || loading)show("");
-        else if(cues==null || cues.lines.isEmpty())show("此音频暂无字幕");
-        else show(cues.at(ms));
+        show(p.captionAt(position(p),true));
         timer.postDelayed(this::tick,80);
     }
     protected void onStart(){super.onStart();tick();}

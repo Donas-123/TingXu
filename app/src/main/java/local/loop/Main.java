@@ -320,11 +320,21 @@ public class Main extends Activity {
     class Timeline implements Runnable, SeekBar.OnSeekBarChangeListener {
         final Player player;
         final SeekBar bar=new SeekBar(Main.this);
-        final TextView elapsed,total;
+        final TextView elapsed,total,caption;
+        long holdUntil;
         android.media.MediaPlayer source;
         boolean dragging;
         Timeline(LinearLayout panel,Player p){
             player=p;
+            caption=label(panel,"",21,0xffffd3e9,false);
+            caption.setGravity(Gravity.CENTER);
+            caption.setPadding(dp(5),0,dp(5),0);
+            caption.setMaxLines(3);
+            caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            caption.setAutoSizeTextTypeUniformWithConfiguration(14,21,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            caption.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(82)));
+            caption.setOnClickListener(v->startActivity(new Intent(Main.this,SubtitlePage.class)));
+            resetCaption();
             LinearLayout line=box(false);
             panel.addView(line,new LinearLayout.LayoutParams(-1,-2));
             elapsed=label(line,"00:00",12,white,false);
@@ -346,7 +356,21 @@ public class Main extends Activity {
             bar.setOnSeekBarChangeListener(this);
             timer.post(this);
         }
+        void resetCaption(){
+            holdUntil=0;
+            caption.setText("");
+            caption.setVisibility(player.loadingCues || player.cues!=null?View.VISIBLE:View.GONE);
+        }
+        void renderCaption(int ms){
+            if(!player.loadingCues && (player.cues==null || player.cues.lines.isEmpty())){
+                if(caption.getVisibility()!=View.GONE)caption.setVisibility(View.GONE);
+                return;
+            }
+            String text=player.captionAt(ms,false);
+            if(!text.contentEquals(caption.getText()))caption.setText(text);
+        }
         void reset(){
+            resetCaption();
             dragging=false;
             source=null;
             bar.setEnabled(false);
@@ -357,7 +381,7 @@ public class Main extends Activity {
         }
         public void run(){
             if(visible!=Main.this || Player.current!=player)return;
-            if(player.ready && !dragging){
+            if(player.ready && !dragging && SystemClock.uptimeMillis()>=holdUntil){
                 source=player.media;
                 int duration=source.getDuration();
                 if(duration>0){
@@ -369,11 +393,14 @@ public class Main extends Activity {
                     bar.setProgress(source.getCurrentPosition(),false);
                 }
             }
-            timer.postDelayed(this,player.ready?250:100);
+            if(player.ready)renderCaption(bar.getProgress());
+            timer.postDelayed(this,player.cues!=null?80:200);
         }
         public void onStartTrackingTouch(SeekBar b){dragging=true;}
         public void onProgressChanged(SeekBar b,int ms,boolean user){
-            elapsed.setText(PlaybackTime.format(ms));
+            String time=PlaybackTime.format(ms);
+            if(!time.contentEquals(elapsed.getText()))elapsed.setText(time);
+            if(user)renderCaption(ms);
             if(user && !dragging)seek(ms);
         }
         public void onStopTrackingTouch(SeekBar b){
@@ -381,8 +408,10 @@ public class Main extends Activity {
             seek(b.getProgress());
         }
         void seek(int ms){
-            if(player==Player.current && player.ready && source==player.media)
+            if(player==Player.current && player.ready && source==player.media){
                 source.seekTo((long)ms,android.media.MediaPlayer.SEEK_CLOSEST);
+                holdUntil=SystemClock.uptimeMillis()+250;
+            }
         }
     }
     void cancelSelection(){selected.clear();draw();}

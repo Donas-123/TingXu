@@ -65,7 +65,38 @@ public class Player extends Service {
         play();
     }
     JSONObject track() { return tracks.optJSONObject(seq.index); }
+    String captionId;
+    Subtitles cues;
+    boolean loadingCues;
+    int generation;
+    void loadCaptions(){
+        String id=track().optString("file");
+        if(id.equals(captionId))return;
+        captionId=id;
+        int request=++generation;
+        cues=null;
+        Sources sources=new Sources(this);
+        loadingCues=sources.hasSub(id);
+        if(!loadingCues)return;
+        new Thread(()->{
+            Subtitles parsed=null;
+            try{parsed=new Subtitles(Subtitles.read(sources.subtitle(id)));}
+            catch(Exception ignored){}
+            final Subtitles result=parsed;
+            new Handler(Looper.getMainLooper()).post(()->{
+                if(current!=this || generation!=request)return;
+                cues=result;
+                loadingCues=false;
+            });
+        }).start();
+    }
+    String captionAt(int ms,boolean fullscreen){
+        if(!ready || loadingCues)return "";
+        if(cues==null || cues.lines.isEmpty())return fullscreen?"此音频暂无字幕":"";
+        return cues.at(ms);
+    }
     void update() {
+        loadCaptions();
         status = (paused?"已暂停 · ":"") + (seq.index+1)+"/"+tracks.length()+"   "+TrackName.display(track().optString("name"))
             +"   第 "+seq.round+"/"+seq.counts[seq.index]+" 遍";
         PendingIntent open = PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
@@ -132,6 +163,9 @@ public class Player extends Service {
     void finishList(String msg) {
         release();
         audio.abandonAudioFocusRequest(focus);
+        generation++;
+        captionId=null;
+        cues=null;
         current=null;
         status=msg;
         stopForeground(true);

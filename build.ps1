@@ -5,6 +5,10 @@ $j='C:/Program Files/Java/jdk-17/bin'
 $b='sdk/android-15'
 $a='sdk/android-35/android.jar'
 $s='app/src/main'
+[xml]$manifest = Get-Content -Raw -LiteralPath "$s/AndroidManifest.xml"
+$version = $manifest.DocumentElement.GetAttribute('versionName','http://schemas.android.com/apk/res/android')
+if ($version -notmatch '^[0-9][0-9A-Za-z._-]*$') { throw 'Invalid versionName' }
+$apk = "TingXu-v$version.apk"
 $o='out/'+[guid]::NewGuid().ToString('N')
 New-Item -ItemType Directory "$o/classes","$o/test" | Out-Null
 & "$j/javac.exe" -encoding UTF-8 -d "$o/test" "$s/java/local/loop/Sequence.java" "$s/java/local/loop/Order.java" "$s/java/local/loop/PlaybackTime.java" "$s/java/local/loop/TrackName.java" "$s/java/local/loop/Subtitles.java" "$s/java/local/loop/LegacyCheck.java" "$s/java/local/loop/FolderPlan.java" "$s/java/local/loop/PlaylistName.java" tests/SequenceTest.java
@@ -22,5 +26,5 @@ if (!(Test-Path local.p12)) {
   Set-Content local.pass $env:LOOP_PASS -Encoding ascii
   & "$j/keytool.exe" -genkeypair -keystore local.p12 -storepass:env LOOP_PASS -alias loop -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Loop
 }
-& "$j/java.exe" -jar "$b/lib/apksigner.jar" sign --ks local.p12 --ks-pass file:local.pass --out TingXu.apk "$o/aligned.apk"
-& "$j/java.exe" -jar "$b/lib/apksigner.jar" verify --verbose TingXu.apk
+& "$j/java.exe" -jar "$b/lib/apksigner.jar" sign --ks local.p12 --ks-pass file:local.pass --out $apk "$o/aligned.apk"
+& "$j/java.exe" -jar "$b/lib/apksigner.jar" verify --verbose $apk
