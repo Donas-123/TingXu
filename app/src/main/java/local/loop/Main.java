@@ -43,7 +43,7 @@ public class Main extends Activity {
     }
     void save(){
         prefs.edit().putString("lists",lists.toString()).putInt("index",index).apply();
-        Player.status="";
+        if(Player.current==null)Player.status="";
         if(visible==this) draw();
     }
     public void onStart(){
@@ -103,14 +103,18 @@ public class Main extends Activity {
         return t;
     }
     void edit(Runnable r){
-        if(Player.current!=null) toast("请先停止播放再编辑或切换歌单");
-        else if(busy) toast("正在导入，请稍候");
+        if(Player.current!=null) toast("请先停止播放再编辑");
+        else browse(r);
+    }
+    void browse(Runnable r){
+        if(busy) toast("正在导入，请稍候");
         else r.run();
     }
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     final ArrayList<Runnable> rowUpdates=new ArrayList<>();
     Timeline timeline;
-    TextView nowPlaying,pauseButton;
+    TextView nowPlaying;
+    Transport transport;
     int highlighted;
     void refreshPlayback(){
         Player p=Player.current;
@@ -118,18 +122,19 @@ public class Main extends Activity {
             draw();
             return;
         }
-        int next=p.seq.index;
+        int next=p.seq.visibleIndex(index);
         if(next!=highlighted){
-            rowUpdates.get(highlighted).run();
-            rowUpdates.get(next).run();
+            if(highlighted>=0)rowUpdates.get(highlighted).run();
+            if(next>=0)rowUpdates.get(next).run();
             highlighted=next;
         }
         nowPlaying.setText(Player.status);
-        pauseButton.setText(p.paused?"继续":"暂停");
+        transport.sync();
         if(!p.ready)timeline.reset();
     }
     void draw(){
         timeline=null;
+        transport=null;
         rowUpdates.clear();
         timer.removeCallbacksAndMessages(null);
         if(body!=null) scroll=body.getScrollY(); else scroll=0;
@@ -153,12 +158,12 @@ public class Main extends Activity {
             });
         } else {
         label(top,"听序",26,ink,true).setTypeface(null,1);
-        button(top,"♥ 收藏",pale,rose,false,()->edit(this::openFavorites));
+        button(top,"♥ 收藏",pale,rose,false,()->browse(this::openFavorites));
         button(top,"导入文件夹",rose,white,false,()->edit(()->folderPicker(WHOLE_FOLDER)));
         button(top,"新建",pale,ink,false,()->edit(()->input("新建歌单","",false,this::create)));
         LinearLayout chooser=box(false);
         page.addView(chooser);
-        TextView chooserTitle=button(chooser,list().optString("name")+"  ▾",rose,white,true,()->edit(this::choose));
+        TextView chooserTitle=button(chooser,list().optString("name")+"  ▾",rose,white,true,()->browse(this::choose));
         chooserTitle.setMaxLines(2);
         chooserTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if(!inFavorites())button(chooser,"管理",white,ink,false,()->edit(this::manage));
@@ -194,7 +199,7 @@ public class Main extends Activity {
             rows.addView(row,lp);
             row.setPadding(dp(5),dp(9),dp(4),dp(9));
             row.setMinimumHeight(dp(74));
-            boolean active=Player.current!=null && Player.current.seq.index==i;
+            boolean active=Player.current!=null && Player.current.seq.visibleIndex(index)==i;
             TextView marker=label(row,multi?(checked?"●":"○"):active?"▶":String.format(Locale.ROOT,"%02d",i+1),multi?22:14,rose,false);
             marker.setGravity(Gravity.CENTER);
             marker.setSingleLine();
@@ -224,7 +229,7 @@ public class Main extends Activity {
                 TextView countButton=button(row,song.optInt("count")+" 遍",active?rose:pale,active?white:rose,false,
                     ()->edit(()->counts(Collections.singleton(n))));
                 rowUpdates.add(()->{
-                    boolean playing=Player.current.seq.index==n;
+                    boolean playing=Player.current.seq.visibleIndex(index)==n;
                     marker.setText(playing?"▶":String.format(Locale.ROOT,"%02d",n+1));
                     title.setTextColor(playing?rose:ink);
                     countButton.setTextColor(playing?white:rose);
@@ -277,24 +282,30 @@ public class Main extends Activity {
         if(Player.current!=null){
             nowPlaying.setLines(2);
             nowPlaying.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            highlighted=Player.current.seq.index;
+            highlighted=Player.current.seq.visibleIndex(index);
             timeline=new Timeline(panel,Player.current);
         }
         LinearLayout controls=box(false);panel.addView(controls,new LinearLayout.LayoutParams(-1,-2));
         Player player=Player.current;
         if(player!=null){
-            TextView subtitle=button(controls,"字幕",pale,rose,true,()->{
-                toast("轻点字幕可隐藏或显示进度条和按钮");
-                startActivity(new Intent(this,SubtitlePage.class));
-            });
-            ((LinearLayout.LayoutParams)subtitle.getLayoutParams()).weight=1.35f;
+            TextView subtitle=new TextView(this);
+            subtitle.setText("字幕");
+            subtitle.setTextColor(rose);
+            subtitle.setGravity(Gravity.CENTER);
+            bg(subtitle,pale,15);
+            subtitle.setOnClickListener(v->startActivity(new Intent(this,SubtitlePage.class)));
             subtitle.setTextSize(19);
             subtitle.setTypeface(null,1);
-            subtitle.setMinHeight(dp(56));
+            subtitle.setSingleLine();
+            subtitle.setAutoSizeTextTypeUniformWithConfiguration(12,19,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            transport=new Transport(this,player);
+            transport.addView(subtitle,0,transport.keyParams());
+            LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,dp(56));
+            rowParams.setMargins(0,dp(4),0,dp(4));
+            controls.addView(transport,rowParams);
         }
-        pauseButton=button(controls,player==null?"▶  播放歌单":player.paused?"继续":"暂停",0xffffacd2,ink,true,()->{
-            if(player!=null) player.toggle();
-            else if(busy || a.length()==0) toast(busy?"请等待导入完成":"请先导入音频");
+        else button(controls,"▶  播放歌单",0xffffacd2,ink,true,()->{
+            if(busy || a.length()==0) toast(busy?"请等待导入完成":"请先导入音频");
             else {
                 boolean[] skipped=new boolean[a.length()];
                 for(int n=0;n<a.length();n++) skipped[n]=a.optJSONObject(n).optBoolean("skip",false);
@@ -303,16 +314,11 @@ public class Main extends Activity {
                 else playFrom(first);
             }
         });
-        if(player!=null){
-            pauseButton.setMinHeight(dp(56));
-            TextView stop=button(controls,"停止",rose,white,true,()->player.finishList("已停止"));
-            stop.setMinHeight(dp(56));
-        }
         setContentView(page);
     }
     void playFrom(int track){
         if(busy){toast("请等待导入完成");return;}
-        if(Player.current!=null) Player.current.jump(track);
+        if(Player.current!=null && Player.current.seq.playlist==index) Player.current.jump(track);
         else startForegroundService(new Intent(this,Player.class)
             .putExtra("index",index).putExtra("track",track));
     }
@@ -630,7 +636,7 @@ public class Main extends Activity {
         for(int i=0;i<lists.length();i++){
             final int n=i;
             JSONObject entry=lists.optJSONObject(i);
-            d.item(entry.optString("name"),entry.optJSONArray("items").length()+" 首",n==index,false,
+            d.item(entry.optString("name"),entry.optJSONArray("items").length()+" 首"+(Player.current!=null && Player.current.seq.playlist==n?" · 播放队列":""),n==index,false,
                 ()->{index=n;body=null;save();});
         }
         d.show();
@@ -658,7 +664,7 @@ public class Main extends Activity {
     }
     void toggleFavorite(JSONObject song,TextView heart){
         if(busy){toast("请等待导入完成");return;}
-        if(inFavorites() && Player.current!=null){toast("请先停止收藏歌单播放再移除");return;}
+        if(Player.current!=null && Player.current.seq.playlist==favIndex()){toast("请先停止收藏歌单播放再修改收藏");return;}
         int pos=favoritePosition(song);
         if(pos<0){
             JSONObject copy=new JSONObject();

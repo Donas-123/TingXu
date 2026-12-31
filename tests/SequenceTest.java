@@ -42,6 +42,17 @@ class SequenceTest {
                !test.at(0).isEmpty())throw new AssertionError("cue hold");
         }
         System.out.println("Subtitle gaps, last cue, seek and restart passed");
+        Sequence nav=new Sequence(3,2,1,5);
+        nav.skipped[1]=true;nav.skipped[2]=true;
+        nav.advance();
+        if(nav.neighbor(-1)!=-1 || nav.neighbor(1)!=3 || nav.round!=2)throw new AssertionError();
+        nav.jump(nav.neighbor(1));
+        if(nav.round!=1 || nav.neighbor(1)!=-1 || nav.neighbor(-1)!=0)throw new AssertionError();
+        nav.jump(1);
+        if(nav.neighbor(-1)!=0 || nav.neighbor(1)!=3)throw new AssertionError();
+        nav.skipped[0]=nav.skipped[3]=true;
+        if(nav.neighbor(-1)!=-1 || nav.neighbor(1)!=-1)throw new AssertionError();
+        System.out.println("Previous/next, skipped tracks and boundaries passed");
         String vtt="\ufeffWEBVTT\r\nKind: captions\r\n\r\nNOTE test\r\n00:00.000 --> 00:05.000\r\nignore\r\n\r\n"+
             "STYLE\r\n::cue {color:lime}\r\n\r\ncue-01\r\n00:01.000 --> 00:02.500 align:start position:30%\r\n"+
             "<v Alice><c.blue>日本語</c>\r\n中文 &amp; &lt;A&gt;\r\n\r\n00:01:02.020 --> 00:01:03.000\r\nEnd";
@@ -128,6 +139,17 @@ class SequenceTest {
             if(!expected.equals(actual))throw new AssertionError(actual);
         }
         System.out.println("30 reorder cases passed");
+        Sequence original=new Sequence(2,new int[]{2,1,1});
+        original.skipped[1]=true;
+        if(original.visibleIndex(2)!=0 || original.visibleIndex(1)!=-1 ||
+           !original.advance() || original.round!=2 || original.visibleIndex(1)!=-1 ||
+           !original.advance() || original.visibleIndex(2)!=2 || original.visibleIndex(1)!=-1 ||
+           original.neighbor(-1)!=0 || original.advance())throw new AssertionError();
+        Sequence other=new Sequence(1,new int[]{1});
+        other.jump(0);
+        if(other.visibleIndex(1)!=0 || other.visibleIndex(2)!=-1 || other.neighbor(1)!=-1)
+            throw new AssertionError();
+        System.out.println("Independent browsing and playback positions passed");
         check("");
         check("0.1 ",1);
         check("0.1 1.1 1.2 1.3 ",1,3);

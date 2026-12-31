@@ -35,22 +35,27 @@ public class Player extends Service {
     public int onStartCommand(Intent i,int flags,int id) {
         if ("stop".equals(i.getAction())) { finishList("已停止"); return START_NOT_STICKY; }
         int target=i.getIntExtra("track",0);
-        if (current != null) {
+        int playlist=i.getIntExtra("index",0);
+        if (current != null && seq.playlist==playlist) {
             if(target>=0 && target<seq.counts.length) jump(target);
             return START_NOT_STICKY;
         }
-        current = this;
-        paused = false;
         try {
-            tracks = new JSONArray(getSharedPreferences("data",0).getString("lists","[]"))
-                .getJSONObject(i.getIntExtra("index",0)).getJSONArray("items");
-            int[] counts = new int[tracks.length()];
-            for(int n=0;n<counts.length;n++) counts[n]=tracks.getJSONObject(n).getInt("count");
-            seq = new Sequence(counts);
-            for(int n=0;n<counts.length;n++) seq.skipped[n]=tracks.getJSONObject(n).optBoolean("skip",false);
-            seq.jump(target);
+            JSONArray items = new JSONArray(getSharedPreferences("data",0).getString("lists","[]"))
+                .getJSONObject(playlist).getJSONArray("items");
+            int[] counts = new int[items.length()];
+            for(int n=0;n<counts.length;n++) counts[n]=items.getJSONObject(n).getInt("count");
+            Sequence queue = new Sequence(playlist,counts);
+            for(int n=0;n<counts.length;n++) queue.skipped[n]=items.getJSONObject(n).optBoolean("skip",false);
+            queue.jump(target);
+            boolean needFocus=current==null || paused;
+            current=this;
+            paused=false;
+            tracks=items;
+            seq=queue;
+            release();
             update();
-            if (audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED) prepareTrack();
+            if (!needFocus || audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED) prepareTrack();
             else finishList("无法获得音频焦点，请稍后重试");
         } catch(Exception e) { finishList("无法读取歌单"); }
         return START_NOT_STICKY;

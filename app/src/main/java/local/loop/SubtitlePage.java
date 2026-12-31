@@ -14,6 +14,7 @@ public class SubtitlePage extends Activity {
     ScrollView scroll;
     String last=null;
     FrameLayout controls;
+    Transport transport;
     TextView rotate,elapsed,total;
     SeekBar bar;
     android.media.MediaPlayer source;
@@ -115,6 +116,19 @@ public class SubtitlePage extends Activity {
     boolean landscape(){
         return getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
     }
+    void arrangeButtons(){
+        if(transport==null)return;
+        int usable=controls.getWidth()-controls.getPaddingLeft()-controls.getPaddingRight();
+        int space=usable-2*Math.max(rotate.getMeasuredWidth(),controls.getChildAt(0).getMeasuredWidth())-dp(20);
+        boolean top=space>=dp(208);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(
+            Math.min(dp(288),top?space:usable),dp(48),Gravity.CENTER_HORIZONTAL|(top?Gravity.TOP:Gravity.BOTTOM));
+        lp.bottomMargin=top?0:dp(56);
+        transport.setLayoutParams(lp);
+        boolean show=controls.getVisibility()==View.VISIBLE;
+        int margin=dp(24);
+        words.setPadding(margin,show?dp(70):dp(12),margin,show?dp(top?70:128):dp(12));
+    }
     void updateRotation(){
         rotate.setText(landscape()?"↻  转竖屏":"↻  转横屏");
         getWindow().getDecorView().setSystemUiVisibility(5894);
@@ -136,18 +150,22 @@ public class SubtitlePage extends Activity {
         words.setTextSize(42);
         words.setLineSpacing(0,1.18f);
         int pad=(int)(24*getResources().getDisplayMetrics().density);
-        words.setPadding(pad,dp(70),pad,dp(70));
+        words.setPadding(pad,dp(12),pad,dp(12));
         scroll.addView(words);
         FrameLayout root=new FrameLayout(this);
         root.setBackgroundColor(0xff24101e);
         root.addView(scroll);
         controls=new FrameLayout(this);
+        controls.setVisibility(View.INVISIBLE);
         root.addView(controls);
         control("退出",Gravity.START,v->finish()).setContentDescription("退出字幕页，继续播放");
         rotate=control("",Gravity.END,v->setRequestedOrientation(landscape()
             ?ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             :ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
-        words.setOnClickListener(v->controls.setVisibility(controls.isShown()?View.INVISIBLE:View.VISIBLE));
+        words.setOnClickListener(v->{
+            controls.setVisibility(controls.isShown()?View.INVISIBLE:View.VISIBLE);
+            arrangeButtons();
+        });
         root.setOnApplyWindowInsetsListener((v,insets)->{
             int left=0,top=0,right=0,bottom=0;
             if(Build.VERSION.SDK_INT>=28 && insets.getDisplayCutout()!=null){
@@ -160,6 +178,13 @@ public class SubtitlePage extends Activity {
         });
         controls.setPadding(dp(14),dp(10),dp(14),dp(16));
         addTimeline();
+        Player p=Player.current;
+        if(p==null){finish();return;}
+        transport=new Transport(this,p);
+        controls.addView(transport,new FrameLayout.LayoutParams(dp(208),dp(48),Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+        controls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l!=or-ol || b-t!=ob-ot)arrangeButtons();
+        });
         setContentView(root);
         updateRotation();
     }
@@ -172,6 +197,7 @@ public class SubtitlePage extends Activity {
     void tick(){
         Player p=Player.current;
         if(p==null){finish();return;}
+        transport.sync();
         show(p.captionAt(position(p),true));
         timer.postDelayed(this::tick,80);
     }
